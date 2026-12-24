@@ -1,0 +1,5 @@
+# Local WorkBuddy workspace data (not theme source)
+.workbuddy/
+
+# macOS
+.DS_Store
