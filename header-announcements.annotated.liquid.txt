@@ -1,0 +1,312 @@
+
+
+{% comment %}
+  Horizon 公告栏学习副本。原文件位于 sections/header-announcements.liquid。
+  布局 layout/theme.liquid 用 sections 标签加载 header-group。
+  sections/header-group.json 的 order 把本公告栏放在主页头前面。
+  该 JSON 也保存公告栏的设置值和子 block 顺序。单条公告由 blocks/_announcement.liquid 渲染。
+
+  section 是 Shopify 提供的当前区段实例，section.blocks.size 是该实例配置的 block 数量。
+  只有配置了两条或更多公告 block 才加载轮播模块。单条公告可直接由服务端输出并显示。
+  asset_url 把主题资源文件名转换成浏览器可请求的 URL。
+{% endcomment %}
+{% if section.blocks.size > 1 %}
+  <script
+    src="{{ 'announcement-bar.js' | asset_url }}"
+    type="module"
+    fetchpriority="low"
+  ></script>
+{% endif %}
+
+{% comment %}
+  render 调用 snippets/contrast-override.liquid，并通过命名参数传入本区段的背景色和实例 ID。
+  该 snippet 根据背景生成颜色变量和前景对比色，用 color-custom- 加实例 ID 将规则限定在本区段。
+  背景层和公告栏容器会使用相同的 color-custom-* 类。
+{% endcomment %}
+{% render 'contrast-override', background_color: section.settings.background_color, section_id: section.id %}
+
+<div class="section-background color-custom-{{ section.id }}"></div>
+{% comment %}
+  section.settings 读取当前区段实例的设置。JSON 里的 section_width 会拼成
+  section--page-width 或 section--full-width，并由 assets/base.css 实现相应的宽度。
+  spacing-padding 接收整组区段设置并输出间距 CSS 变量，spacing-style 负责应用这些变量。
+  分隔线厚度从 divider_width 传给 CSS。divider_color 有值时才覆盖 --color-border。
+  blank 是 Liquid 的空值判断。此处用于避免给 CSS 变量写入空颜色。
+{% endcomment %}
+<aside
+  class="announcement-bar spacing-style section section--{{ section.settings.section_width }} color-custom-{{ section.id }}"
+  style="{% render 'spacing-padding', settings: section.settings %}; --border-bottom-width: {{ section.settings.divider_width }}px;{% if section.settings.divider_color != blank %} --color-border: {{ section.settings.divider_color }};{% endif %}"
+>
+  {% liquid
+    # liquid 标签让多条 Liquid 指令按行书写。assign 定义当前模板里的局部变量。
+    # 默认关闭自动播放和箭头。数量符合条件时，同时开启两项功能。
+    assign autoplay = false
+    assign show_arrows = false
+    if section.blocks.size > 1
+      assign autoplay = true
+      assign show_arrows = true
+    endif
+  %}
+
+  {% comment %}
+    这是 assets/announcement-bar.js 注册的自定义元素。脚本读取 autoplay 属性，
+    把后台配置的 speed 从秒换算成毫秒。aria-live="polite" 让辅助技术在适当时机播报变化。
+    单条公告时不会输出这些属性。
+  {% endcomment %}
+  <announcement-bar-component
+    class="announcement-bar__slider"
+    {% if autoplay == true %}
+      autoplay="{{ section.settings.speed }}" aria-live="polite"
+    {% endif %}
+  >
+    {% comment %}
+      满足轮播条件时，通过共享的 slideshow-arrows snippet 输出前进和后退按钮。
+      icon_style 是传给该 snippet 的参数，chevron 选择折线箭头样式。
+    {% endcomment %}
+    {% if show_arrows %}
+      {% render 'slideshow-arrows', icon_style: 'chevron' %}
+    {% endif %}
+
+    {% comment %}
+      content_for 'blocks' 是 Shopify 的动态主题区块插槽。它按当前实例的 block_order 渲染子 block。
+      本区段的 schema 允许 _announcement 类型。每条公告读取自己的 block.settings.text 等配置，
+      因此同一份 blocks/_announcement.liquid 可以渲染不同文案。
+    {% endcomment %}
+    <div class="announcement-bar__slides">
+      {% content_for 'blocks' %}
+    </div>
+  </announcement-bar-component>
+</aside>
+
+{% comment %}
+  stylesheet 标签把以下静态 CSS 交给 Shopify 的主题样式加载机制。
+  这段 CSS 里不执行 Liquid。每个实例的动态设置已在上面的 class 和 CSS 变量中输出。
+{% endcomment %}
+{% stylesheet %}
+  /* 消费上面设置的分隔线变量。block-end 对应默认横排模式下的底边。 */
+  .announcement-bar {
+    border-block-end: var(--border-bottom-width) solid var(--color-border);
+  }
+
+  .announcement-bar__slider {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    position: relative;
+
+    /* 小屏时横跨主题区段网格，从第一条网格线延伸到最后一条。 */
+    @media screen and (max-width: 749px) {
+      grid-column: 1 / -1;
+    }
+  }
+
+  /* 建立名为 stack 的单格网格。宽度计算给两侧的箭头各预留一个按钮尺寸。 */
+  .announcement-bar__slides {
+    display: grid;
+    grid: [stack] auto / [stack] auto;
+    width: calc(100% - var(--button-size) * 2);
+    max-width: 680px;
+    margin-inline: auto;
+  }
+
+  /* 把所有公告叠放在同一个网格位置，切换时无需重新排列各条公告。 */
+  .announcement-bar__slides > * {
+    grid-area: stack;
+  }
+
+  /* 轮播脚本更新每条公告的 aria-hidden，CSS 据此控制可见性和淡入淡出。 */
+  .announcement-bar__slide {
+    transition: opacity 0.5s ease-in-out, visibility 0.5s ease-in-out;
+    content-visibility: visible;
+
+    &[aria-hidden='true'] {
+      opacity: 0;
+      visibility: hidden;
+    }
+  }
+
+  /* 调整共享箭头组件在公告栏内的表现。使用正常混合模式显示当前区段的颜色。 */
+  .announcement-bar__slider slideshow-arrows {
+    padding: 0;
+    mix-blend-mode: normal;
+  }
+
+  /* 箭头颜色来自当前区段的前景色变量，可随颜色设置变化。 */
+  .announcement-bar__slider slideshow-arrows .slideshow-control {
+    color: var(--color-foreground);
+  }
+
+  /* 使用主题统一的按钮尺寸，并覆盖共享轮播控件的透明度和动画。 */
+  .announcement-bar__slider .slideshow-control {
+    display: flex;
+    padding: 0;
+    width: var(--button-size);
+    height: var(--button-size);
+    align-items: center;
+    justify-content: center;
+    opacity: 1;
+    animation: none;
+
+    /* 宽屏且选用了 page-width 时，按按钮和图标尺寸之差调整上一条箭头的位置。 */
+    @media screen and (min-width: 750px) {
+      --slideshow-control-offset: calc((var(--button-size) - var(--icon-size-xs)) / 2);
+
+      .section--page-width &.slideshow-control--previous {
+        transform: translateX(var(--slideshow-control-offset));
+      }
+    }
+  }
+
+  /* 图标尺寸沿用主题的 xs 标记。按钮点击区域使用上面的 --button-size。 */
+  .announcement-bar__slider .slideshow-control .svg-wrapper {
+    width: var(--icon-size-xs);
+    height: var(--icon-size-xs);
+  }
+
+  /* 覆盖共享轮播样式，给 g、p 等字母伸到基线以下的部分留出空间。 */
+  /* Prevent text descenders from being clipped by inherited slideshow-styles */
+  .announcement-bar__slide {
+    place-content: center;
+    overflow: visible;
+    min-width: 0;
+  }
+
+  .announcement-bar__text:first-child {
+    margin: 0;
+  }
+
+  /* 子 block 有链接时会输出此类名，将链接点击区域铺满当前公告。 */
+  .announcement-bar__link {
+    position: absolute;
+    inset: 0;
+  }
+{% endstylesheet %}
+
+{% comment %}
+  以下 schema 是 Shopify 主题编辑器读取的 JSON，定义可用的区块、设置和新增时的预设。
+  说明按字段出现的顺序放在这里，保证下面的 JSON 仍符合标准格式。
+
+  name 是编辑器显示的名称。t: 开头的名称、标签和选项是 schema 翻译键，
+  例如 t:names.announcement_bar 的英文定义位于 locales/en.default.schema.json。
+  blocks 声明允许的子 block 类型。_announcement 对应 blocks/_announcement.liquid。
+  下划线标记私有主题区块，父组件需要在 schema 中显式声明才会在添加区块时提供它。
+  enabled_on.groups 允许在 header 类型的 section group 中添加这个区段。
+
+  settings 中的 id 是保存配置和读取 section.settings 时使用的键。label 是编辑器中的显示名。
+  range 的 min、max、step、default 和 unit 分别表示范围、步长、默认值和显示单位。
+  speed 控制每条公告的播放间隔，范围为 2 到 10 秒，默认 5 秒。
+  第一个 type 为 header 的项目是编辑器里的外观分组标题。
+  section_width 是下拉选项。各选项的 value 会被保存，label 用来显示选项名称。
+  background_color 是背景颜色输入。placeholder 是颜色输入框的占位提示。
+  divider_width 控制分隔线厚度，范围为 0 到 5 像素，步长 0.5 像素，默认 0。
+  divider_color 控制分隔线颜色。visible_if 让该设置只在分隔线厚度大于 0 时出现。
+  第二个 type 为 header 的项目是编辑器里的内边距分组标题。
+  padding-block-start 和 padding-block-end 提供块方向的起始、末尾内边距，
+  在默认横排模式中分别对应上、下内边距。两者的默认值均为 15 像素。
+
+  presets 是商家新增公告栏时可用的起始布局。这份预设创建 ID 为 announcement_1
+  的 _announcement 实例，并通过 block_order 把这个 ID 放在第一位。
+  已经添加到页头的实例和值保存在 sections/header-group.json 中。
+{% endcomment %}
+{% schema %}
+{
+  "name": "t:names.announcement_bar",
+  "blocks": [
+    {
+      "type": "_announcement"
+    }
+  ],
+  "enabled_on": {
+    "groups": ["header"]
+  },
+  "settings": [
+    {
+      "type": "range",
+      "id": "speed",
+      "label": "t:settings.scroll_speed",
+      "min": 2,
+      "max": 10,
+      "default": 5,
+      "unit": "sec"
+    },
+    {
+      "type": "header",
+      "content": "t:content.appearance"
+    },
+    {
+      "type": "select",
+      "id": "section_width",
+      "label": "t:settings.section_width",
+      "options": [
+        {
+          "value": "page-width",
+          "label": "t:options.page"
+        },
+        {
+          "value": "full-width",
+          "label": "t:options.full"
+        }
+      ],
+      "default": "page-width"
+    },
+    {
+      "type": "color",
+      "id": "background_color",
+      "label": "t:settings.background_color",
+      "placeholder": "t:settings.default"
+    },
+    {
+      "type": "range",
+      "id": "divider_width",
+      "label": "t:settings.divider_thickness",
+      "min": 0,
+      "max": 5,
+      "step": 0.5,
+      "unit": "px",
+      "default": 0
+    },
+    {
+      "type": "color",
+      "id": "divider_color",
+      "label": "t:settings.divider_color",
+      "placeholder": "t:settings.default",
+      "visible_if": "{{ section.settings.divider_width > 0 }}"
+    },
+    {
+      "type": "header",
+      "content": "t:content.padding"
+    },
+    {
+      "type": "range",
+      "id": "padding-block-start",
+      "label": "t:settings.top",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "px",
+      "default": 15
+    },
+    {
+      "type": "range",
+      "id": "padding-block-end",
+      "label": "t:settings.bottom",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "px",
+      "default": 15
+    }
+  ],
+  "presets": [
+    {
+      "name": "t:names.announcement_bar",
+      "blocks": {
+        "announcement_1": {
+          "type": "_announcement"
+        }
+      },
+      "block_order": ["announcement_1"]
+    }
+  ]
+}
+{% endschema %}
